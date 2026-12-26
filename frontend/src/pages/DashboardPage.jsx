@@ -22,7 +22,7 @@ import {
   Utensils
 } from 'lucide-react';
 import { MONTH_NAMES } from '../utils/categoriesData';
-import { exportToPdf, fmtPdfAmount, cleanDonorName } from '../utils/exportPdf';
+import { exportToPdf, exportCategorySummaryPdf, fmtPdfAmount, cleanDonorName } from '../utils/exportPdf';
 import { exportToExcel } from '../utils/exportExcel';
 import { useToast } from '../context/ToastContext';
 
@@ -79,34 +79,110 @@ export default function DashboardPage({ onNavigate }) {
         throw new Error(res.message || 'Failed to fetch statement records');
       }
 
-      const { periodLabel, summary, ledger, categorySummary = [] } = res;
+      const { periodLabel, summary, ledger = [], categorySummary: apiCategorySummary } = res;
       const isCategoryReport = statementFilter.reportType === 'category';
       const safePeriodSlug = periodLabel.toLowerCase().replace(/[^a-z0-9]/g, '_');
+
+      // Use backend categorySummary when available, otherwise compute directly from ledger
+      // (ensures Category Summary works even if the backend deployment lags behind the frontend)
+      const categorySummary = (() => {
+        if (Array.isArray(apiCategorySummary) && (apiCategorySummary.length > 0 || ledger.length === 0)) {
+          return apiCategorySummary;
+        }
+        const map = new Map();
+        for (const entry of ledger) {
+          const displayName = (entry.category && String(entry.category).trim())
+            ? String(entry.category).trim()
+            : 'Uncategorized';
+          const key = displayName.toLowerCase();
+          if (!map.has(key)) {
+            map.set(key, {
+              category: displayName,
+              incomeTotal: 0,
+              expenseTotal: 0,
+              incomeCount: 0,
+              expenseCount: 0,
+              net: 0
+            });
+          }
+          const bucket = map.get(key);
+          if (entry.type === 'INCOME') {
+            bucket.incomeTotal += Number(entry.incomeAmount || 0);
+            bucket.incomeCount += 1;
+          } else {
+            bucket.expenseTotal += Number(entry.expenseAmount || 0);
+            bucket.expenseCount += 1;
+          }
+        }
+        return Array.from(map.values())
+          .map(item => ({ ...item, net: item.incomeTotal - item.expenseTotal }))
+          .sort((a, b) => a.category.localeCompare(b.category));
+      })();
 
       if (!ledger || ledger.length === 0) {
         toast.info(`No transactions found for ${periodLabel}. An empty statement will be generated.`);
       }
 
       if (isCategoryReport) {
-        if (format === 'excel') {
-          const excelRows = categorySummary.map((item, idx) => ({
-            '#': idx + 1,
-            'Category': item.category,
-            'Income Count': item.incomeCount,
-            'Total Income (INR)': item.incomeTotal,
-            'Expense Count': item.expenseCount,
-            'Total Expense (INR)': item.expenseTotal,
-            'Net Balance (INR)': item.net
-          }));
+        // Group all Income categories first, then all Expense categories
+        const incomeCategories = categorySummary
+          .filter(item => Number(item.incomeTotal || 0) > 0 || Number(item.incomeCount || 0) > 0)
+          .map(item => ({
+            category: item.category || 'Uncategorized',
+            count: Number(item.incomeCount || 0),
+            total: Number(item.incomeTotal || 0)
+          }))
+          .sort((a, b) => a.category.localeCompare(b.category));
 
+        const expenseCategories = categorySummary
+          .filter(item => Number(item.expenseTotal || 0) > 0 || Number(item.expenseCount || 0) > 0)
+          .map(item => ({
+            category: item.category || 'Uncategorized',
+            count: Number(item.expenseCount || 0),
+            total: Number(item.expenseTotal || 0)
+          }))
+          .sort((a, b) => a.category.localeCompare(b.category));
+
+        if (format === 'excel') {
+          const excelRows = [];
+          incomeCategories.forEach((item, idx) => {
+            excelRows.push({
+              '#': idx + 1,
+              'Type': 'INCOME',
+              'Category': item.category,
+              'Entries': item.count,
+              'Amount (INR)': item.total
+            });
+          });
           excelRows.push({
             '#': '',
-            'Category': 'TOTAL',
-            'Income Count': categorySummary.reduce((sum, i) => sum + i.incomeCount, 0),
-            'Total Income (INR)': summary.totalIncome,
-            'Expense Count': categorySummary.reduce((sum, i) => sum + i.expenseCount, 0),
-            'Total Expense (INR)': summary.totalExpense,
-            'Net Balance (INR)': summary.totalIncome - summary.totalExpense
+            'Type': 'TOTAL INCOME',
+            'Category': '',
+            'Entries': incomeCategories.reduce((sum, i) => sum + i.count, 0),
+            'Amount (INR)': summary.totalIncome
+          });
+          expenseCategories.forEach((item, idx) => {
+            excelRows.push({
+              '#': idx + 1,
+              'Type': 'EXPENSE',
+              'Category': item.category,
+              'Entries': item.count,
+              'Amount (INR)': item.total
+            });
+          });
+          excelRows.push({
+            '#': '',
+            'Type': 'TOTAL EXPENSE',
+            'Category': '',
+            'Entries': expenseCategories.reduce((sum, i) => sum + i.count, 0),
+            'Amount (INR)': summary.totalExpense
+          });
+          excelRows.push({
+            '#': '',
+            'Type': 'NET CLOSING BALANCE',
+            'Category': '',
+            'Entries': '',
+            'Amount (INR)': summary.closingBalance
           });
 
           exportToExcel({
@@ -120,16 +196,6 @@ export default function DashboardPage({ onNavigate }) {
           return;
         }
 
-        const columns = ['#', 'Category', 'Entries', 'Total Income (₹)', 'Total Expense (₹)', 'Net Balance (₹)'];
-        const rows = categorySummary.map((item, idx) => [
-          idx + 1,
-          item.category || 'Uncategorized',
-          `${item.incomeCount + item.expenseCount}`,
-          item.incomeTotal > 0 ? fmtPdfAmount(item.incomeTotal) : '-',
-          item.expenseTotal > 0 ? fmtPdfAmount(item.expenseTotal) : '-',
-          fmtPdfAmount(item.net)
-        ]);
-
         const summaryRows = [
           { label: 'Opening Balance (Prior to Period):', value: fmtPdfAmount(summary.openingBalance), bold: true },
           { label: 'Total Income (This Period):', value: `+${fmtPdfAmount(summary.totalIncome)}`, bold: true, highlight: true },
@@ -137,15 +203,14 @@ export default function DashboardPage({ onNavigate }) {
           { label: 'Net Closing Balance:', value: fmtPdfAmount(summary.closingBalance), bold: true, highlight: true },
         ];
 
-        await exportToPdf({
+        await exportCategorySummaryPdf({
           title: 'Category-Wise Financial Summary',
-          subtitle: `Categories: ${categorySummary.length} • Period: ${periodLabel}`,
+          subtitle: `Income: ${incomeCategories.length} • Expense: ${expenseCategories.length}`,
           dateRange: periodLabel,
-          columns,
-          rows,
+          incomeCategories,
+          expenseCategories,
           summaryRows,
           orientation: statementFilter.orientation || 'landscape',
-          includeSlNo: false,
           fileName: `masjid_al_noor_category_summary_${safePeriodSlug}.pdf`
         });
 

@@ -905,4 +905,285 @@ export const exportSingleExpenseVoucherPdf = async (item) => {
   doc.save(`Voucher_${voucherNo}_${cleanName}.pdf`);
 };
 
+/**
+ * Dedicated Category-Wise Financial Summary PDF Export
+ * Lists all Income categories first, followed by all Expense categories,
+ * with subtotals for each section, overall summary box, and signatures.
+ */
+export const exportCategorySummaryPdf = async ({
+  title = 'Category-Wise Financial Summary',
+  subtitle = '',
+  dateRange = 'All Records',
+  incomeCategories = [],
+  expenseCategories = [],
+  summaryRows = [],
+  fileName = 'masjid_al_noor_category_summary.pdf',
+  orientation = 'landscape',
+}) => {
+  const finalOrientation = orientation === 'landscape' ? 'landscape' : 'portrait';
+  const doc = new jsPDF({
+    orientation: finalOrientation,
+    unit: 'pt',
+    format: 'a4'
+  });
+
+  const fontLoaded = await loadNotoSansFont(doc);
+  const fontName = fontLoaded ? 'NotoSans' : 'helvetica';
+
+  const safe = (str) => {
+    if (typeof str !== 'string') return str;
+    return fontLoaded ? str : str.replace(/₹/g, 'Rs.');
+  };
+
+  const pageW = doc.internal.pageSize.width;
+  const pageH = doc.internal.pageSize.height;
+  const tableFontSize = finalOrientation === 'portrait' ? 10 : 10.5;
+  const tableHeadFontSize = tableFontSize + 1;
+
+  // ── Emerald Green Header Banner ─────────────────────────────────────────────
+  doc.setFillColor(5, 150, 105);
+  doc.rect(0, 0, pageW, 80, 'F');
+
+  doc.setFont(fontName, 'bold');
+  doc.setFontSize(20);
+  doc.setTextColor(255, 255, 255);
+  doc.text('Masjid al noor', pageW / 2, 30, { align: 'center' });
+
+  doc.setFont(fontName, 'normal');
+  doc.setFontSize(10.5);
+  doc.setTextColor(220, 252, 231);
+  doc.text('sirajul huda sangam chulliyode', pageW / 2, 48, { align: 'center' });
+
+  doc.setFontSize(12);
+  doc.setTextColor(236, 253, 245);
+  doc.text(safe(title).toUpperCase(), pageW / 2, 66, { align: 'center' });
+
+  // ── Metadata ────────────────────────────────────────────────────────────────
+  doc.setFontSize(10);
+  doc.setTextColor(71, 85, 105);
+  const printDate = new Date().toLocaleDateString('en-GB', {
+    day: '2-digit', month: 'short', year: 'numeric',
+    hour: '2-digit', minute: '2-digit'
+  });
+  doc.text(`Generated On: ${printDate}`, 30, 105);
+  doc.text(`Period / Filter: ${dateRange}`, 30, 120);
+  if (subtitle) {
+    doc.text(safe(subtitle), pageW - 30, 105, { align: 'right' });
+  }
+
+  const drawPageNumber = () => {
+    const str = `Page ${doc.internal.getNumberOfPages()}`;
+    doc.setFont(fontName, 'normal');
+    doc.setFontSize(9);
+    doc.setTextColor(148, 163, 184);
+    doc.text(str, pageW / 2, pageH - 18, { align: 'center' });
+  };
+
+  // ── Section 1: INCOME CATEGORIES ────────────────────────────────────────────
+  let cursorY = 142;
+  doc.setFont(fontName, 'bold');
+  doc.setFontSize(11.5);
+  doc.setTextColor(6, 95, 70);
+  doc.text('INCOME CATEGORIES', 30, cursorY);
+  cursorY += 8;
+
+  const totalIncomeCount = incomeCategories.reduce((sum, i) => sum + Number(i.count || 0), 0);
+  const totalIncomeAmt = incomeCategories.reduce((sum, i) => sum + Number(i.total || 0), 0);
+
+  const incomeBody = incomeCategories.length > 0
+    ? [
+        ...incomeCategories.map((item, idx) => [
+          idx + 1,
+          safe(item.category || 'Uncategorized'),
+          `${item.count || 0}`,
+          safe(fmtPdfAmount(item.total))
+        ]),
+        [
+          '',
+          'Total Income',
+          `${totalIncomeCount}`,
+          safe(fmtPdfAmount(totalIncomeAmt))
+        ]
+      ]
+    : [[{
+        content: 'No income records found for the selected period',
+        colSpan: 4,
+        styles: { halign: 'center', textColor: [100, 116, 139], fontStyle: 'italic', cellPadding: 10 }
+      }]];
+
+  doc.autoTable({
+    startY: cursorY,
+    head: [['#', 'Income Category', 'Entries', safe('Total Income (₹)')]],
+    body: incomeBody,
+    theme: 'grid',
+    styles: {
+      font: fontName,
+      fontSize: tableFontSize,
+      cellPadding: 5,
+      overflow: 'linebreak',
+      textColor: [15, 23, 42],
+      lineWidth: 0.6,
+      lineColor: [140, 150, 165]
+    },
+    headStyles: {
+      fillColor: [6, 78, 59],
+      textColor: [255, 255, 255],
+      font: fontName,
+      fontStyle: 'bold',
+      fontSize: tableHeadFontSize,
+      lineWidth: 0.6,
+      lineColor: [6, 78, 59]
+    },
+    columnStyles: {
+      0: { cellWidth: 32, halign: 'center' },
+      2: { cellWidth: 70, halign: 'center' },
+      3: { cellWidth: 140, halign: 'right' }
+    },
+    didParseCell: (data) => {
+      if (incomeCategories.length > 0 && data.section === 'body' && data.row.index === incomeBody.length - 1) {
+        data.cell.styles.fontStyle = 'bold';
+        data.cell.styles.fillColor = [236, 253, 245];
+        data.cell.styles.textColor = [6, 95, 70];
+      }
+    },
+    alternateRowStyles: {
+      fillColor: [248, 250, 252]
+    },
+    margin: { left: 30, right: 30 },
+    didDrawPage: drawPageNumber
+  });
+
+  // ── Section 2: EXPENSE CATEGORIES ───────────────────────────────────────────
+  cursorY = doc.lastAutoTable.finalY + 24;
+  if (cursorY > pageH - 120) {
+    doc.addPage();
+    cursorY = 40;
+  }
+
+  doc.setFont(fontName, 'bold');
+  doc.setFontSize(11.5);
+  doc.setTextColor(159, 18, 57);
+  doc.text('EXPENSE CATEGORIES', 30, cursorY);
+  cursorY += 8;
+
+  const totalExpenseCount = expenseCategories.reduce((sum, i) => sum + Number(i.count || 0), 0);
+  const totalExpenseAmt = expenseCategories.reduce((sum, i) => sum + Number(i.total || 0), 0);
+
+  const expenseBody = expenseCategories.length > 0
+    ? [
+        ...expenseCategories.map((item, idx) => [
+          idx + 1,
+          safe(item.category || 'Uncategorized'),
+          `${item.count || 0}`,
+          safe(fmtPdfAmount(item.total))
+        ]),
+        [
+          '',
+          'Total Expense',
+          `${totalExpenseCount}`,
+          safe(fmtPdfAmount(totalExpenseAmt))
+        ]
+      ]
+    : [[{
+        content: 'No expense records found for the selected period',
+        colSpan: 4,
+        styles: { halign: 'center', textColor: [100, 116, 139], fontStyle: 'italic', cellPadding: 10 }
+      }]];
+
+  doc.autoTable({
+    startY: cursorY,
+    head: [['#', 'Expense Category', 'Entries', safe('Total Expense (₹)')]],
+    body: expenseBody,
+    theme: 'grid',
+    styles: {
+      font: fontName,
+      fontSize: tableFontSize,
+      cellPadding: 5,
+      overflow: 'linebreak',
+      textColor: [15, 23, 42],
+      lineWidth: 0.6,
+      lineColor: [140, 150, 165]
+    },
+    headStyles: {
+      fillColor: [159, 18, 57],
+      textColor: [255, 255, 255],
+      font: fontName,
+      fontStyle: 'bold',
+      fontSize: tableHeadFontSize,
+      lineWidth: 0.6,
+      lineColor: [159, 18, 57]
+    },
+    columnStyles: {
+      0: { cellWidth: 32, halign: 'center' },
+      2: { cellWidth: 70, halign: 'center' },
+      3: { cellWidth: 140, halign: 'right' }
+    },
+    didParseCell: (data) => {
+      if (expenseCategories.length > 0 && data.section === 'body' && data.row.index === expenseBody.length - 1) {
+        data.cell.styles.fontStyle = 'bold';
+        data.cell.styles.fillColor = [255, 241, 242];
+        data.cell.styles.textColor = [159, 18, 57];
+      }
+    },
+    alternateRowStyles: {
+      fillColor: [248, 250, 252]
+    },
+    margin: { left: 30, right: 30 },
+    didDrawPage: drawPageNumber
+  });
+
+  // ── Summary Box ─────────────────────────────────────────────────────────────
+  let finalY = doc.lastAutoTable.finalY + 18;
+
+  if (summaryRows && summaryRows.length > 0) {
+    const boxW = Math.min(280, pageW - 60);
+    const boxX = pageW - 30 - boxW;
+    const rowH = 19;
+    const boxH = (summaryRows.length * rowH) + 16;
+
+    if (finalY + boxH > pageH - 70) {
+      doc.addPage();
+      finalY = 40;
+    }
+
+    doc.setFillColor(240, 253, 244);
+    doc.setDrawColor(167, 243, 208);
+    doc.roundedRect(boxX, finalY, boxW, boxH, 4, 4, 'FD');
+
+    let sumY = finalY + 16;
+    summaryRows.forEach(item => {
+      doc.setFont(fontName, item.bold ? 'bold' : 'normal');
+      doc.setFontSize(9.5);
+      doc.setTextColor(
+        item.highlight ? 5 : 51,
+        item.highlight ? 150 : 65,
+        item.highlight ? 105 : 85
+      );
+      doc.text(safe(item.label || ''), boxX + 12, sumY);
+      doc.text(safe(item.value || ''), boxX + boxW - 12, sumY, { align: 'right' });
+      sumY += rowH;
+    });
+
+    finalY = finalY + boxH + 25;
+  }
+
+  // ── Signatures ──────────────────────────────────────────────────────────────
+  if (finalY + 50 > pageH - 40) {
+    doc.addPage();
+    finalY = 60;
+  }
+
+  doc.setFont(fontName, 'normal');
+  doc.setFontSize(9.5);
+  doc.setTextColor(100, 116, 139);
+  doc.line(30, finalY + 30, 180, finalY + 30);
+  doc.text('Prepared By (Staff / Admin)', 30, finalY + 45);
+
+  doc.line(pageW - 200, finalY + 30, pageW - 30, finalY + 30);
+  doc.text('Approved By (President / Treasurer)', pageW - 200, finalY + 45);
+
+  doc.save(fileName);
+};
+
+
 
