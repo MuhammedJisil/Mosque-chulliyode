@@ -310,7 +310,6 @@ export default function IncomePage() {
         donorName: displayName,
         donorPhone: donor.phone || prev.donorPhone || '',
         donorAddress: donor.address || prev.donorAddress || '',
-        category: prev.category === 'Donation' ? 'Madrasa Fee' : prev.category,
       }));
       toast.success(`Selected madrasa: ${displayName}`);
     }

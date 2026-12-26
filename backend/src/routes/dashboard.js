@@ -270,6 +270,43 @@ router.get('/statement', authMiddleware, async (req, res) => {
 
     const closingBalance = openingBalance + totalIncome - totalExpense;
 
+    // 5. Build category-wise summary (total income, total expense & net per category)
+    const categoryMap = new Map();
+    const getOrInitCategory = (rawName) => {
+      const displayName = (rawName && String(rawName).trim()) ? String(rawName).trim() : 'Uncategorized';
+      const key = displayName.toLowerCase();
+      if (!categoryMap.has(key)) {
+        categoryMap.set(key, {
+          category: displayName,
+          incomeTotal: 0,
+          expenseTotal: 0,
+          incomeCount: 0,
+          expenseCount: 0,
+          net: 0
+        });
+      }
+      return categoryMap.get(key);
+    };
+
+    for (const inc of incomes) {
+      const bucket = getOrInitCategory(inc.category);
+      bucket.incomeTotal += Number(inc.amount || 0);
+      bucket.incomeCount += 1;
+    }
+
+    for (const exp of expenses) {
+      const bucket = getOrInitCategory(exp.category);
+      bucket.expenseTotal += Number(exp.amount || 0);
+      bucket.expenseCount += 1;
+    }
+
+    const categorySummary = Array.from(categoryMap.values())
+      .map(item => ({
+        ...item,
+        net: item.incomeTotal - item.expenseTotal
+      }))
+      .sort((a, b) => a.category.localeCompare(b.category));
+
     res.json({
       success: true,
       periodLabel,
@@ -280,6 +317,7 @@ router.get('/statement', authMiddleware, async (req, res) => {
         closingBalance,
         transactionsCount: ledger.length
       },
+      categorySummary,
       ledger
     });
   } catch (error) {

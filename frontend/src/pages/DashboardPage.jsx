@@ -45,6 +45,7 @@ export default function DashboardPage({ onNavigate }) {
   const firstDayMonthStr = `${curYear}-${String(curMonth).padStart(2, '0')}-01`;
 
   const [statementFilter, setStatementFilter] = useState({
+    reportType: 'detailed', // 'detailed' | 'category'
     type: 'all', // 'all', 'tillDate', 'month', 'year', 'range'
     tillDate: todayStr,
     month: curMonth,
@@ -78,13 +79,82 @@ export default function DashboardPage({ onNavigate }) {
         throw new Error(res.message || 'Failed to fetch statement records');
       }
 
-      const { periodLabel, summary, ledger } = res;
+      const { periodLabel, summary, ledger, categorySummary = [] } = res;
+      const isCategoryReport = statementFilter.reportType === 'category';
+      const safePeriodSlug = periodLabel.toLowerCase().replace(/[^a-z0-9]/g, '_');
 
       if (!ledger || ledger.length === 0) {
         toast.info(`No transactions found for ${periodLabel}. An empty statement will be generated.`);
       }
 
-      // If user requested Excel format
+      if (isCategoryReport) {
+        if (format === 'excel') {
+          const excelRows = categorySummary.map((item, idx) => ({
+            '#': idx + 1,
+            'Category': item.category,
+            'Income Count': item.incomeCount,
+            'Total Income (INR)': item.incomeTotal,
+            'Expense Count': item.expenseCount,
+            'Total Expense (INR)': item.expenseTotal,
+            'Net Balance (INR)': item.net
+          }));
+
+          excelRows.push({
+            '#': '',
+            'Category': 'TOTAL',
+            'Income Count': categorySummary.reduce((sum, i) => sum + i.incomeCount, 0),
+            'Total Income (INR)': summary.totalIncome,
+            'Expense Count': categorySummary.reduce((sum, i) => sum + i.expenseCount, 0),
+            'Total Expense (INR)': summary.totalExpense,
+            'Net Balance (INR)': summary.totalIncome - summary.totalExpense
+          });
+
+          exportToExcel({
+            data: excelRows,
+            sheetName: 'Category Summary',
+            fileName: `Masjid_Al_Noor_Category_Summary_${safePeriodSlug}.xlsx`
+          });
+
+          toast.success('Category Summary Excel downloaded successfully!');
+          setShowStatementModal(false);
+          return;
+        }
+
+        const columns = ['#', 'Category', 'Entries', 'Total Income (₹)', 'Total Expense (₹)', 'Net Balance (₹)'];
+        const rows = categorySummary.map((item, idx) => [
+          idx + 1,
+          item.category || 'Uncategorized',
+          `${item.incomeCount + item.expenseCount}`,
+          item.incomeTotal > 0 ? fmtPdfAmount(item.incomeTotal) : '-',
+          item.expenseTotal > 0 ? fmtPdfAmount(item.expenseTotal) : '-',
+          fmtPdfAmount(item.net)
+        ]);
+
+        const summaryRows = [
+          { label: 'Opening Balance (Prior to Period):', value: fmtPdfAmount(summary.openingBalance), bold: true },
+          { label: 'Total Income (This Period):', value: `+${fmtPdfAmount(summary.totalIncome)}`, bold: true, highlight: true },
+          { label: 'Total Expense (This Period):', value: `-${fmtPdfAmount(summary.totalExpense)}`, bold: true },
+          { label: 'Net Closing Balance:', value: fmtPdfAmount(summary.closingBalance), bold: true, highlight: true },
+        ];
+
+        await exportToPdf({
+          title: 'Category-Wise Financial Summary',
+          subtitle: `Categories: ${categorySummary.length} • Period: ${periodLabel}`,
+          dateRange: periodLabel,
+          columns,
+          rows,
+          summaryRows,
+          orientation: statementFilter.orientation || 'landscape',
+          includeSlNo: false,
+          fileName: `masjid_al_noor_category_summary_${safePeriodSlug}.pdf`
+        });
+
+        toast.success('Category Summary PDF downloaded successfully!');
+        setShowStatementModal(false);
+        return;
+      }
+
+      // If user requested Excel format (detailed ledger)
       if (format === 'excel') {
         const excelRows = (ledger || []).map((entry, idx) => {
           const rawPartyName = entry.type === 'INCOME'
@@ -116,7 +186,7 @@ export default function DashboardPage({ onNavigate }) {
         exportToExcel({
           data: excelRows,
           sheetName: 'Financial Statement',
-          fileName: `Masjid_Al_Noor_Statement_${periodLabel.toLowerCase().replace(/[^a-z0-9]/g, '_')}.xlsx`
+          fileName: `Masjid_Al_Noor_Statement_${safePeriodSlug}.xlsx`
         });
 
         toast.success('Financial Statement Excel downloaded successfully!');
@@ -168,7 +238,7 @@ export default function DashboardPage({ onNavigate }) {
         summaryRows,
         orientation: statementFilter.orientation || 'landscape',
         includeSlNo: false,
-        fileName: `masjid_al_noor_ledger_${periodLabel.toLowerCase().replace(/[^a-z0-9]/g, '_')}.pdf`
+        fileName: `masjid_al_noor_ledger_${safePeriodSlug}.pdf`
       });
 
       toast.success('Financial Statement PDF downloaded successfully!');
@@ -643,6 +713,32 @@ export default function DashboardPage({ onNavigate }) {
             <div className="py-4 space-y-4">
               <div>
                 <label className="block text-xs font-semibold uppercase text-slate-700 dark:text-slate-300 mb-2">
+                  Select Report Type
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  {[
+                    { id: 'detailed', label: 'Detailed Ledger', desc: 'All entries with running balance' },
+                    { id: 'category', label: 'Category Summary', desc: 'Total income & expense per category' }
+                  ].map(rt => (
+                    <button
+                      key={rt.id}
+                      type="button"
+                      onClick={() => setStatementFilter({ ...statementFilter, reportType: rt.id })}
+                      className={`px-3 py-2.5 text-left rounded-xl border transition-all ${
+                        (statementFilter.reportType || 'detailed') === rt.id
+                          ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 shadow-xs'
+                          : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <div className="text-xs font-bold">{rt.label}</div>
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">{rt.desc}</div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold uppercase text-slate-700 dark:text-slate-300 mb-2">
                   Select Report Period / Filter
                 </label>
                 <div className="grid grid-cols-2 gap-2">
@@ -808,7 +904,15 @@ export default function DashboardPage({ onNavigate }) {
               </div>
 
               <div className="p-3 rounded-xl bg-emerald-50/60 dark:bg-emerald-950/20 border border-emerald-200/50 dark:border-emerald-900/40 text-[11px] text-slate-600 dark:text-slate-300">
-                <strong>Accounting Structure:</strong> Formatted with title <em>Masjid al noor</em> and subtitle <em>sirajul huda sangam chulliyode</em>, Opening Balance, chronologically interleaved Incomes &amp; Expenses, and final Net Balance.
+                {(statementFilter.reportType || 'detailed') === 'category' ? (
+                  <>
+                    <strong>Category Summary Structure:</strong> Groups all incomes and expenses within the selected period by category, showing total income, total expense, and net per category, plus Opening Balance, Total Income, Total Expense, and Net Closing Balance.
+                  </>
+                ) : (
+                  <>
+                    <strong>Accounting Structure:</strong> Formatted with title <em>Masjid al noor</em> and subtitle <em>sirajul huda sangam chulliyode</em>, Opening Balance, chronologically interleaved Incomes &amp; Expenses, and final Net Balance.
+                  </>
+                )}
               </div>
             </div>
 
@@ -837,7 +941,11 @@ export default function DashboardPage({ onNavigate }) {
                 className="inline-flex items-center gap-2 px-5 py-2 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl shadow-md disabled:opacity-50 transition-all"
               >
                 <Download className="w-4 h-4" />
-                {generatingPdf ? 'Generating...' : 'Download Statement (PDF)'}
+                {generatingPdf
+                  ? 'Generating...'
+                  : (statementFilter.reportType === 'category'
+                      ? 'Download Category Summary (PDF)'
+                      : 'Download Statement (PDF)')}
               </button>
             </div>
           </div>
