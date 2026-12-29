@@ -144,7 +144,15 @@ export default function DashboardPage({ onNavigate }) {
           .sort((a, b) => a.category.localeCompare(b.category));
 
         if (format === 'excel') {
-          const excelRows = [];
+          const excelRows = [
+            {
+              '#': '-',
+              'Type': 'OPENING BALANCE',
+              'Category': 'Opening Balance (Prior to Period)',
+              'Entries': '-',
+              'Amount (INR)': summary.openingBalance
+            }
+          ];
           incomeCategories.forEach((item, idx) => {
             excelRows.push({
               '#': idx + 1,
@@ -207,6 +215,7 @@ export default function DashboardPage({ onNavigate }) {
           title: 'Category-Wise Financial Summary',
           subtitle: `Income: ${incomeCategories.length} • Expense: ${expenseCategories.length}`,
           dateRange: periodLabel,
+          openingBalance: summary.openingBalance,
           incomeCategories,
           expenseCategories,
           summaryRows,

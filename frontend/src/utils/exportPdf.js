@@ -914,6 +914,7 @@ export const exportCategorySummaryPdf = async ({
   title = 'Category-Wise Financial Summary',
   subtitle = '',
   dateRange = 'All Records',
+  openingBalance = 0,
   incomeCategories = [],
   expenseCategories = [],
   summaryRows = [],
@@ -987,11 +988,20 @@ export const exportCategorySummaryPdf = async ({
   doc.text('INCOME CATEGORIES', 30, cursorY);
   cursorY += 8;
 
+  const openingBalNum = Number(openingBalance || 0);
   const totalIncomeCount = incomeCategories.reduce((sum, i) => sum + Number(i.count || 0), 0);
   const totalIncomeAmt = incomeCategories.reduce((sum, i) => sum + Number(i.total || 0), 0);
 
+  const openingRow = [
+    '-',
+    'Opening Balance (Prior to Period)',
+    '-',
+    safe(fmtPdfAmount(openingBalNum))
+  ];
+
   const incomeBody = incomeCategories.length > 0
     ? [
+        openingRow,
         ...incomeCategories.map((item, idx) => [
           idx + 1,
           safe(item.category || 'Uncategorized'),
@@ -1000,16 +1010,27 @@ export const exportCategorySummaryPdf = async ({
         ]),
         [
           '',
-          'Total Income',
+          openingBalNum !== 0 ? 'Total Income (This Period)' : 'Total Income',
           `${totalIncomeCount}`,
           safe(fmtPdfAmount(totalIncomeAmt))
-        ]
+        ],
+        ...(openingBalNum !== 0
+          ? [[
+              '',
+              'Total Available (Opening + Income)',
+              '-',
+              safe(fmtPdfAmount(openingBalNum + totalIncomeAmt))
+            ]]
+          : [])
       ]
-    : [[{
-        content: 'No income records found for the selected period',
-        colSpan: 4,
-        styles: { halign: 'center', textColor: [100, 116, 139], fontStyle: 'italic', cellPadding: 10 }
-      }]];
+    : [
+        openingRow,
+        [{
+          content: 'No income records found for the selected period',
+          colSpan: 4,
+          styles: { halign: 'center', textColor: [100, 116, 139], fontStyle: 'italic', cellPadding: 10 }
+        }]
+      ];
 
   doc.autoTable({
     startY: cursorY,
@@ -1040,10 +1061,23 @@ export const exportCategorySummaryPdf = async ({
       3: { cellWidth: 140, halign: 'right' }
     },
     didParseCell: (data) => {
-      if (incomeCategories.length > 0 && data.section === 'body' && data.row.index === incomeBody.length - 1) {
-        data.cell.styles.fontStyle = 'bold';
-        data.cell.styles.fillColor = [236, 253, 245];
-        data.cell.styles.textColor = [6, 95, 70];
+      if (data.section === 'body') {
+        // Highlight Opening Balance row at the top of the Income section
+        if (data.row.index === 0) {
+          data.cell.styles.fontStyle = 'bold';
+          data.cell.styles.fillColor = [240, 253, 244];
+          data.cell.styles.textColor = [6, 95, 70];
+        }
+        // Highlight subtotal row(s) at the bottom
+        if (incomeCategories.length > 0) {
+          const isLastRow = data.row.index === incomeBody.length - 1;
+          const isSecondLastSubtotal = openingBalNum !== 0 && data.row.index === incomeBody.length - 2;
+          if (isLastRow || isSecondLastSubtotal) {
+            data.cell.styles.fontStyle = 'bold';
+            data.cell.styles.fillColor = [236, 253, 245];
+            data.cell.styles.textColor = [6, 95, 70];
+          }
+        }
       }
     },
     alternateRowStyles: {
