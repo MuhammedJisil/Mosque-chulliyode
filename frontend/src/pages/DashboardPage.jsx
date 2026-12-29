@@ -124,7 +124,12 @@ export default function DashboardPage({ onNavigate }) {
       }
 
       if (isCategoryReport) {
-        // Group all Income categories first, then all Expense categories
+        // Group all Income categories first (with Opening B/S / Opening Balance pinned to top), then all Expense categories
+        const isOpeningCategory = (name) => {
+          const lower = String(name || '').trim().toLowerCase();
+          return lower.includes('opening') || lower === 'o/b';
+        };
+
         const incomeCategories = categorySummary
           .filter(item => Number(item.incomeTotal || 0) > 0 || Number(item.incomeCount || 0) > 0)
           .map(item => ({
@@ -132,7 +137,13 @@ export default function DashboardPage({ onNavigate }) {
             count: Number(item.incomeCount || 0),
             total: Number(item.incomeTotal || 0)
           }))
-          .sort((a, b) => a.category.localeCompare(b.category));
+          .sort((a, b) => {
+            const aOpen = isOpeningCategory(a.category);
+            const bOpen = isOpeningCategory(b.category);
+            if (aOpen && !bOpen) return -1;
+            if (!aOpen && bOpen) return 1;
+            return a.category.localeCompare(b.category);
+          });
 
         const expenseCategories = categorySummary
           .filter(item => Number(item.expenseTotal || 0) > 0 || Number(item.expenseCount || 0) > 0)
@@ -144,15 +155,7 @@ export default function DashboardPage({ onNavigate }) {
           .sort((a, b) => a.category.localeCompare(b.category));
 
         if (format === 'excel') {
-          const excelRows = [
-            {
-              '#': '-',
-              'Type': 'OPENING BALANCE',
-              'Category': 'Opening Balance (Prior to Period)',
-              'Entries': '-',
-              'Amount (INR)': summary.openingBalance
-            }
-          ];
+          const excelRows = [];
           incomeCategories.forEach((item, idx) => {
             excelRows.push({
               '#': idx + 1,
@@ -215,7 +218,6 @@ export default function DashboardPage({ onNavigate }) {
           title: 'Category-Wise Financial Summary',
           subtitle: `Income: ${incomeCategories.length} • Expense: ${expenseCategories.length}`,
           dateRange: periodLabel,
-          openingBalance: summary.openingBalance,
           incomeCategories,
           expenseCategories,
           summaryRows,
